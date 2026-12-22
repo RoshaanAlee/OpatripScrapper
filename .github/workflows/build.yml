@@ -1,0 +1,110 @@
+# Builds the desktop scraper for Windows and Mac on GitHub's own computers.
+#
+# - A push to main that changes the desktop app: builds both versions; download
+#   them from the run's "Artifacts" section on the Actions tab.
+# - Pushing a version tag (e.g. v1.0.1): also attaches the downloads to that
+#   Release, which is the link you share.
+# - "Run workflow" button on the Actions tab: builds on demand.
+
+name: Build apps
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths: ["opatrip_scraper.py", ".github/workflows/build.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PYTHON_VERSION: "3.12.10"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Build
+        shell: bash
+        run: |
+          python -m pip install "pyinstaller>=6,<7" openpyxl
+          python -m PyInstaller --noconfirm --onefile --windowed --name OpatripScrapper opatrip_scraper.py
+          mkdir out
+          cp dist/OpatripScrapper.exe out/OpatripScrapper-Windows.exe
+
+      - name: Test the built app
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $p = Start-Process out/OpatripScrapper-Windows.exe -ArgumentList "--self-test" -Wait -PassThru
+          exit $p.ExitCode
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpatripScrapper-Windows
+          path: out/*
+
+  mac:
+    # One "universal" app that runs natively on both Apple-chip and Intel Macs.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Python from python.org (universal, includes Tk)
+        run: |
+          curl -fsSL -o python.pkg "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-macos11.pkg"
+          sudo installer -pkg python.pkg -target /
+          echo "PY=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}/bin/python3" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          set -e
+          "$PY" -m pip install "pyinstaller>=6,<7" openpyxl certifi
+          "$PY" -m PyInstaller --noconfirm --windowed --target-arch universal2 \
+            --name OpatripScrapper --osx-bundle-identifier com.opatripscrapper.app \
+            opatrip_scraper.py
+          mkdir out
+          # ditto keeps the .app bundle intact inside the zip
+          ditto -c -k --keepParent dist/OpatripScrapper.app out/OpatripScrapper-Mac.zip
+
+      - name: Test the built app
+        timeout-minutes: 8
+        run: dist/OpatripScrapper.app/Contents/MacOS/OpatripScrapper --self-test
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OpatripScrapper-Mac
+          path: out/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: out/*
+          body: |
+            **Windows:** download `OpatripScrapper-Windows.exe` and double-click it.
+            If Windows shows a blue warning, click **More info → Run anyway**.
+
+            **Mac** (any Mac, Apple chip or Intel): download `OpatripScrapper-Mac.zip`,
+            open it, then right-click `OpatripScrapper` → **Open** → **Open**.
+            If macOS still blocks it: System Settings → Privacy & Security → **Open Anyway**.
+
+            **How to use:** paste a country link from opatrip.com, choose a folder, and click
+            **Scrape**. You get an Excel file with Country, City, Tour Title, Price and Duration.
