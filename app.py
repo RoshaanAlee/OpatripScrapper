@@ -33,12 +33,13 @@ except RuntimeError as e:
 # UI — inputs
 # ---------------------------------------------------------------------------
 country_url      = st.text_input("Target URL", "https://opatrip.com/search-results?q=USA")
+country_name     = st.text_input("Country Name (written to the Country column)", "")
 country_file_name = st.text_input("Output File Name (without .csv)", "USA_File")
 
 # ---------------------------------------------------------------------------
 # Scraping logic
 # ---------------------------------------------------------------------------
-def run_scraper(url: str) -> list[dict]:
+def run_scraper(url: str, country: str) -> list[dict]:
     """Open the page, paginate through 'Show more', and return extracted rows."""
     data = []
     with sync_playwright() as p:
@@ -95,7 +96,7 @@ def run_scraper(url: str) -> list[dict]:
                 city  = card.locator("span.text-sm.text-brand").text_content(timeout=3_000)
                 if title and title.strip():
                     data.append({
-                        "Country Name": "USA",
+                        "Country Name": country,
                         "City Name":    city.strip() if city else "",
                         "Tour Title":   title.strip()
                     })
@@ -119,12 +120,16 @@ if st.button("Start Scraping"):
         st.warning("Please enter a Target URL before scraping.")
         st.stop()
 
+    if not country_name.strip():
+        st.warning("Please enter a Country Name before scraping.")
+        st.stop()
+
     with st.status("Scraping in progress...", expanded=True) as status:
         st.write(f"🌐 Loading: {country_url}")
         st.write("⏳ Clicking 'Show more' to load all tours...")
 
         try:
-            data = run_scraper(country_url)
+            data = run_scraper(country_url, country_name.strip())
 
             if not data:
                 status.update(label="No tours found.", state="error", expanded=False)
